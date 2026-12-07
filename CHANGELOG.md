@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.1.0a0] - unreleased
+
+### Added
+
+- **Revising a session from outside its runs**: `engine.revise(session_id, options, version=)` asks for
+  the same background revision a policy hook or `ctx.session.revise` starts - for a timer, another
+  service or an operator. It asks nothing (`False`) while a revision is in flight, or when the session is
+  no longer at `version`, so a revision prepared for what the caller read never lands on something
+  else. `engine.session_info(session_id)` reads a session's messages and version from outside a run.
+
 ## [2.0.0a0] - unreleased
 
 A new agent contract (`llamphouse.sdk`) and a new runtime (`llamphouse.runtime`), next to the 1.x core

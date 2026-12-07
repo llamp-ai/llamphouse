@@ -993,6 +993,27 @@ class Engine:
         async with self._tx(await self._tree(run.id)):
             self._cancel(self.records[run.id])
 
+    async def session_info(self, session_id: str) -> SessionInfo:
+        """A session as its provider sees it, read from outside its runs: its messages, `version`, whether a
+        revision is in flight. KeyError for a session there is not."""
+        async with self.reading(session_id):
+            return self._info(self.sessions[session_id])
+
+    async def revise(self, session_id: str, options: Mapping[str, Any] | None = None, *,
+                     version: int | None = None) -> bool:
+        """Ask for a revision of a session from outside its runs - a timer, another service, an operator: the
+        same job a policy hook or `ctx.session.revise` starts, in the background; returns at once. False, and
+        nothing asked, when one is in flight already, or when the session is no longer at `version` (the one
+        the caller read: a run joined it or a revision landed since) - a revision made for that version would
+        not fit it now. KeyError for a session there is not."""
+        async with self._tx(await self._tree(session_id)):
+            s = self.sessions[session_id]
+            if s.revising or (version is not None and s.version != version):
+                return False
+            self._sync(s)  # in order: the thread first
+            self._start_revision(s, {"reason": "requested", **(options or {})})
+            return True
+
     async def bind(self, thread: ThreadRef, agent: str) -> None:
         """Give a thread that has had no run yet to another agent (protocols whose threads belong to no agent
         until a run says which). ThreadBusy-like ValueError once it has had a run: then only a handover may."""
