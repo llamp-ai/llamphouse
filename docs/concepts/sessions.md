@@ -189,6 +189,18 @@ A request from agent code (`ctx.session.revise(**options)`) goes straight to `re
 `reason="requested"` added. `SessionInfo` is read-only: `id`, `thread_id`, `agent`, `messages`,
 `version`, `revisions`, `revising`.
 
+A revision can also be asked for from outside any run - a timer, another service, an operator - with
+the session's id (a run has it as `ctx.session` `.id`):
+
+```python
+info = await engine.session_info(session_id)            # its messages and version, now
+asked = await engine.revise(session_id, {"summary": text}, version=info.version)
+```
+
+The same job, with `reason="requested"` unless the options give one. `False` and nothing asked when a
+revision is in flight, or when the session has moved on from `version` - a run joined it or a revision
+landed since - so a revision prepared for what the caller read is never applied to something else.
+
 Name it in the agent file by import path, with its constructor's options (checked before anything
 starts):
 
