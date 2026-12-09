@@ -1,4 +1,4 @@
-__version__ = "2.1.0a0"
+__version__ = "2.1.1a0"
 
 # The names below load on first use (PEP 562), so `import llamphouse.sdk`
 # doesn't pull in the runtime (FastAPI, SQLAlchemy, Redis, OpenTelemetry).

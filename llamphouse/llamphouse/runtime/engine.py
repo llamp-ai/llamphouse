@@ -601,6 +601,7 @@ class Engine:
         self._ids = itertools.count(1)
         self._crashes: list[tuple[str | None, str, str]] = []  # (agent, point, step)
         self._next_cleanup = 0.0  # when the janitor next deletes abandoned uploads
+        self._polled = 0.0  # when a worker last asked the queue for a job (time.monotonic)
 
     @property
     def now(self) -> datetime:
@@ -1178,21 +1179,30 @@ class Engine:
         return values
 
     async def _config_news(self) -> None:
-        """Changes from any process: forget this process's copy, so the next run reads the store."""
-        try:
-            async with self.bus.listen("config", "subscriptions") as news:
-                while True:
-                    got = await news.get(None)
-                    if got is None:
-                        continue
-                    if got[0] == "subscriptions":
-                        self._subs = None
-                    else:
-                        self._config_cache.pop(got[1].get("agent", ""), None)
-        except asyncio.CancelledError:
-            raise
-        except Exception:  # noqa: BLE001 - copies still expire on their own (config_ttl)
-            log.warning("not listening for config changes", exc_info=True)
+        """Changes from any process: forget this process's copy, so the next run reads the store. Listens
+        again after the bus is away; meanwhile copies still expire on their own (config_ttl)."""
+        pause = 1.0
+        while True:
+            try:
+                async with self.bus.listen("config", "subscriptions") as news:
+                    pause = 1.0
+                    while True:
+                        got = await news.get(None)
+                        if got is None:
+                            continue
+                        if got[0] == "subscriptions":
+                            self._subs = None
+                        else:
+                            self._config_cache.pop(got[1].get("agent", ""), None)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - listened to again below
+                log.warning("not listening for config changes: again in %.0fs", pause, exc_info=True)
+            # Whatever changed meanwhile was not heard: read again.
+            self._subs = None
+            self._config_cache.clear()
+            await asyncio.sleep(pause)
+            pause = min(pause * 2, 30.0)
 
     async def agent_config(self, agent: str) -> tuple[Config, AgentConfig]:
         """An agent's config as its runs get it (the file's, with the store's changes), and what the store
@@ -1758,9 +1768,34 @@ class Engine:
 
     # ── workers ─────────────────────────────────────────────────────────────
 
+    def alive(self, within: float = 120.0) -> bool:
+        """Whether this process still takes work: every worker running, and one asked the queue for a job in
+        the last `within` seconds. For a health check that restarts a process whose workers stopped."""
+        workers = self._workers[: self.n_workers + self.revision_workers]
+        if any(w.done() for w in workers):
+            return False
+        if not workers or isinstance(self.queue, MemoryQueue):
+            return True  # an in-memory queue waits without asking again
+        return time.monotonic() - self._polled < within
+
+    async def _take(self, lanes: tuple[str, ...]) -> str | None:
+        """The next job, waiting through a queue that is away (Redis restarting, a dropped connection):
+        a worker never dies of it - it says so, waits a little longer each time, and asks again."""
+        pause = 1.0
+        while True:
+            self._polled = time.monotonic()
+            try:
+                return await self.queue.get(timeout=None if isinstance(self.queue, MemoryQueue) else 1.0, lanes=lanes)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - the queue comes back; the worker waits for it
+                log.warning("run queue unavailable: asking again in %.0fs", pause, exc_info=pause == 1.0)
+                await asyncio.sleep(pause)
+                pause = min(pause * 2, 30.0)
+
     async def _worker(self, lanes: tuple[str, ...] = LANES) -> None:
         while True:
-            job = await self.queue.get(timeout=None if isinstance(self.queue, MemoryQueue) else 1.0, lanes=lanes)
+            job = await self._take(lanes)
             if job is None:
                 continue
             await asyncio.sleep(0)  # fair: a run that keeps requeueing can't freeze the event loop

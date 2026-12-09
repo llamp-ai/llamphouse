@@ -3,7 +3,7 @@ Runs on `key`, revisions on `key:revisions`."""
 
 from __future__ import annotations
 
-from .._extras import need
+from .._extras import CONNECTION, need
 from .base import LANES, JobQueue, lane_of
 
 
@@ -18,7 +18,7 @@ class RedisQueue(JobQueue):
         redis = need("redis.asyncio", "redis")
 
         if self._redis is None:
-            self._redis = redis.from_url(self.url, decode_responses=True)
+            self._redis = redis.from_url(self.url, decode_responses=True, **CONNECTION)
             await self._redis.ping()
 
     async def close(self) -> None:

@@ -8,7 +8,7 @@ import json
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
-from .._extras import need
+from .._extras import CONNECTION, need
 from .base import Bus, Listener
 
 
@@ -28,7 +28,7 @@ class RedisBus(Bus):
         redis = need("redis.asyncio", "redis")
 
         if self._redis is None:
-            self._redis = redis.from_url(self.url, decode_responses=True)
+            self._redis = redis.from_url(self.url, decode_responses=True, **CONNECTION)
             await self._redis.ping()
 
     async def close(self) -> None:
