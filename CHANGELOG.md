@@ -1,5 +1,22 @@
 # Changelog
 
+## [2.1.1a0] - unreleased
+
+### Fixed
+
+- A worker no longer dies when the run queue goes away (Redis restarting, a failover, a dropped connection).
+  Asking for the next job was outside the worker's error handling: one `ConnectionError` ended the worker task,
+  while the process kept running and looked healthy - so it never took work again until restarted. Now it logs,
+  waits (1s, doubling to 30s) and asks again; runs queued meanwhile complete once the queue is back.
+- Listening for config changes starts again after the bus is away, and forgets what it may have missed.
+- The Redis queue and bus check a connection that has been idle before using it (`health_check_interval`) and
+  keep it alive (`socket_keepalive`), so a dead one is noticed and made again.
+
+### Added
+
+- `engine.alive(within=120)`: whether this process still takes work - every worker running, and one asked
+  the queue for a job in the last `within` seconds. For a health check that restarts a stuck process.
+
 ## [2.1.0a0] - unreleased
 
 ### Added
